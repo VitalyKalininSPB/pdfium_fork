@@ -1712,6 +1712,26 @@ FPDFGlyphPath_CountGlyphSegments(FPDF_GLYPHPATH glyphpath);
 FPDF_EXPORT FPDF_PATHSEGMENT FPDF_CALLCONV
 FPDFGlyphPath_GetGlyphPathSegment(FPDF_GLYPHPATH glyphpath, int index);
 
+// Experimental API.
+// Build a Unicode -> GID table for a font using PDF data (ToUnicode CMap and
+// code-to-glyph mapping). Needed to rebuild the cmap of an embedded (subset)
+// font: Quartz subsets store their cmap by PDF stream byte codes, not by
+// Unicode, so Qt would draw wrong glyphs.
+//
+// font        - handle to the font object.
+// buffer      - output buffer of {unicode, gid} pairs. May be NULL to query
+//               the required pair count.
+// buffer_size - buffer size in elements (pair_count * 2).
+// out_count   - number of {unicode, gid} pairs written (or required when
+//               buffer == NULL).
+//
+// Returns TRUE on success, FALSE on invalid arguments.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV FPDFFont_GetUnicodeToGIDMap(
+    FPDF_FONT font,
+    uint32_t* buffer,
+    size_t buffer_size,
+    size_t* out_count);
+
 // Get number of page objects inside |form_object|.
 //
 //   form_object - handle to a form object.

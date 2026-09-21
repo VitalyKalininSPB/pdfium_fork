@@ -892,3 +892,60 @@ FPDFGlyphPath_GetGlyphPathSegment(FPDF_GLYPHPATH glyphpath, int index) {
 
   return FPDFPathSegmentFromFXPathPoint(&points[index]);
 }
+
+// Experimental API.
+// Строит таблицу Unicode -> GID для шрифта по данным PDF (ToUnicode CMap
+// и маппинг кодов в глифы). Нужна, чтобы пересобрать cmap встроенного
+// (subset) шрифта: у сабсетов, сделанных Quartz, cmap построена по кодам
+// байтов PDF-потока, а не по Unicode, из-за чего Qt рисует неверные глифы.
+//
+// font       - handle to the font object.
+// buffer     - выходной буфер пар {unicode, gid}. Может быть NULL — тогда
+//              функция только возвращает требуемое количество пар.
+// buffer_size - размер буфера в элементах (пар * 2).
+// out_count  - количество пар {unicode, gid}, записанных в буфер (или
+//              необходимое, если buffer == NULL).
+//
+// Returns TRUE on success, FALSE on invalid arguments.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV FPDFFont_GetUnicodeToGIDMap(
+    FPDF_FONT font,
+    uint32_t* buffer,
+    size_t buffer_size,
+    size_t* out_count) {
+  auto* pFont = CPDFFontFromFPDFFont(font);
+  if (!pFont || !out_count) {
+    return false;
+  }
+
+  // Код символа PDF: для простых шрифтов — байт (0..255), для CID — до 2 байт.
+  const uint32_t kMaxCharCode = pFont->IsCIDFont() ? 0xFFFFu : 0xFFu;
+  std::vector<uint32_t> pairs;
+  pairs.reserve(256);
+  for (uint32_t code = 0; code <= kMaxCharCode; ++code) {
+    const WideString unicode = pFont->UnicodeFromCharCode(code);
+    if (unicode.IsEmpty()) {
+      continue;
+    }
+    const bool has_unicode = unicode.GetLength() >= 1;
+    if (!has_unicode) {
+      continue;
+    }
+    bool vert = false;
+    const int gid = pFont->GlyphFromCharCode(code, &vert);
+    if (gid <= 0) {
+      continue;
+    }
+    pairs.push_back(static_cast<uint32_t>(unicode[0]));
+    pairs.push_back(static_cast<uint32_t>(gid));
+  }
+
+  const size_t pair_count = pairs.size() / 2;
+  *out_count = pair_count;
+  if (!buffer || buffer_size < pairs.size()) {
+    return true;
+  }
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    buffer[i] = pairs[i];
+  }
+  return true;
+}

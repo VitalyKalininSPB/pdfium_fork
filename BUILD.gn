@@ -131,7 +131,14 @@ config("pdfium_common_config") {
 }
 
 config("pdfium_implementation_config") {
-  defines = [ "FPDF_IMPLEMENTATION" ]
+  # COMPONENT_BUILD включает FPDF_EXPORT = visibility("default") в fpdfview.h.
+  # Без него при глобальном -fvisibility=hidden все символы FPDF_* остаются
+  # скрытыми, и единый libpdfium.so (собранный из static .a) не экспортирует
+  # публичный API.
+  defines = [
+    "FPDF_IMPLEMENTATION",
+    "COMPONENT_BUILD",
+  ]
   visibility = [ ":pdfium_public_headers" ]
 }
 
