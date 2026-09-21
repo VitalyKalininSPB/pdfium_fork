@@ -13,7 +13,9 @@
 
 #include "constants/page_object.h"
 #include "core/fpdfapi/edit/cpdf_pagecontentgenerator.h"
+#include "core/fpdfapi/page/cpdf_color.h"
 #include "core/fpdfapi/page/cpdf_colorspace.h"
+#include "core/fpdfapi/page/cpdf_colorstate.h"
 #include "core/fpdfapi/page/cpdf_docpagedata.h"
 #include "core/fpdfapi/page/cpdf_form.h"
 #include "core/fpdfapi/page/cpdf_formobject.h"
@@ -22,7 +24,9 @@
 #include "core/fpdfapi/page/cpdf_pageimagecache.h"
 #include "core/fpdfapi/page/cpdf_pageobject.h"
 #include "core/fpdfapi/page/cpdf_pathobject.h"
+#include "core/fpdfapi/page/cpdf_pattern.h"
 #include "core/fpdfapi/page/cpdf_shadingobject.h"
+#include "core/fpdfapi/page/cpdf_shadingpattern.h"
 #include "core/fpdfapi/page/cpdf_textobject.h"
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
@@ -706,6 +710,38 @@ FPDF_EXPORT int FPDF_CALLCONV FPDFPageObj_GetType(FPDF_PAGEOBJECT page_object) {
   CPDF_PageObject* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
   return pPageObj ? static_cast<int>(pPageObj->GetType())
                   : FPDF_PAGEOBJ_UNKNOWN;
+}
+
+// SETERE extension. См. public/fpdf_edit.h.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPageObj_HasShadingPattern(FPDF_PAGEOBJECT page_object) {
+  CPDF_PageObject* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
+  if (!pPageObj) {
+    return false;
+  }
+
+  // Объект shading, созданный оператором sh.
+  if (pPageObj->IsShading()) {
+    return true;
+  }
+
+  // Путь/текст, залитый или обведённый shading-паттерном (PatternType 2).
+  const CPDF_ColorState& color_state = pPageObj->color_state();
+  const CPDF_Color* fill = color_state.GetFillColor();
+  if (fill && fill->IsPattern()) {
+    RetainPtr<CPDF_Pattern> pattern = fill->GetPattern();
+    if (pattern && pattern->AsShadingPattern()) {
+      return true;
+    }
+  }
+  const CPDF_Color* stroke = color_state.GetStrokeColor();
+  if (stroke && stroke->IsPattern()) {
+    RetainPtr<CPDF_Pattern> pattern = stroke->GetPattern();
+    if (pattern && pattern->AsShadingPattern()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV

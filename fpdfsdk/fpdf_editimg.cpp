@@ -372,6 +372,82 @@ FPDFImageObj_GetRenderedBitmap(FPDF_DOCUMENT document,
   return FPDFBitmapFromCFXDIBitmap(result_bitmap.Leak());
 }
 
+// SETERE extension. См. public/fpdf_edit.h.
+FPDF_EXPORT FPDF_BITMAP FPDF_CALLCONV
+FPDFPageObj_GetRenderedBitmap(FPDF_DOCUMENT document,
+                              FPDF_PAGE page,
+                              FPDF_PAGEOBJECT page_object,
+                              float scale) {
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document);
+  if (!doc) {
+    return nullptr;
+  }
+
+  CPDF_Page* optional_page = CPDFPageFromFPDFPage(page);
+  if (optional_page && optional_page->GetDocument() != doc) {
+    return nullptr;
+  }
+
+  CPDF_PageObject* obj = CPDFPageObjectFromFPDFPageObject(page_object);
+  if (!obj) {
+    return nullptr;
+  }
+
+  if (!(scale > 0.0f)) {
+    scale = 1.0f;
+  }
+
+  // GetRect() у объектов страницы уже в координатах страницы (матрица объекта
+  // применена в CalcBoundingBox).
+  const CFX_FloatRect rect = obj->GetRect();
+  if (rect.IsEmpty()) {
+    return nullptr;
+  }
+
+  const int output_width = static_cast<int>(std::ceil(rect.Width() * scale));
+  const int output_height = static_cast<int>(std::ceil(rect.Height() * scale));
+  if (output_width <= 0 || output_height <= 0) {
+    return nullptr;
+  }
+
+  // Ограничение на размер, чтобы крупный объект не вызвал гигантскую
+  // аллокацию.
+  constexpr int kMaxBitmapDimension = 16384;
+  if (output_width > kMaxBitmapDimension ||
+      output_height > kMaxBitmapDimension) {
+    return nullptr;
+  }
+
+  // Create |result_bitmap| with a transparent background.
+  auto result_bitmap = pdfium::MakeRetain<CFX_DIBitmap>();
+  if (!result_bitmap->Create(output_width, output_height,
+                             FXDIB_Format::kBgra)) {
+    return nullptr;
+  }
+  result_bitmap->Clear(0);
+
+  // Set up all the rendering code.
+  RetainPtr<CPDF_Dictionary> page_resources =
+      optional_page ? optional_page->GetMutablePageResources() : nullptr;
+  CPDF_RenderContext context(doc, std::move(page_resources),
+                             /*pPageCache=*/nullptr);
+  CFX_DefaultRenderDevice device;
+  device.Attach(result_bitmap);
+  CPDF_RenderStatus status(&context, &device);
+  status.Initialize(/*pParentStatus=*/nullptr, /*pInitialStates=*/nullptr);
+
+  // Координаты страницы -> координаты битмапа: масштаб и переворот Y по
+  // верхней границе объекта.
+  const CFX_Matrix object_to_device(scale, 0.0f, 0.0f, -scale,
+                                    -rect.left * scale, rect.top * scale);
+  status.RenderSingleObject(obj, object_to_device);
+
+  ValidateBitmapPremultiplyState(result_bitmap);
+
+  // Caller takes ownership.
+  return FPDFBitmapFromCFXDIBitmap(result_bitmap.Leak());
+}
+
 FPDF_EXPORT unsigned long FPDF_CALLCONV
 FPDFImageObj_GetImageDataDecoded(FPDF_PAGEOBJECT image_object,
                                  void* buffer,

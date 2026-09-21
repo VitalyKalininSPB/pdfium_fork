@@ -284,6 +284,20 @@ FPDFPageObj_HasTransparency(FPDF_PAGEOBJECT page_object);
 // error.
 FPDF_EXPORT int FPDF_CALLCONV FPDFPageObj_GetType(FPDF_PAGEOBJECT page_object);
 
+// SETERE extension.
+// Returns TRUE if |page_object| is a shading object (FPDF_PAGEOBJ_SHADING) or
+// is filled or stroked with a shading (gradient) pattern (PatternType 2).
+// For such objects the public API cannot report the actual fill colours -
+// FPDFPageObj_GetFillColor() returns an opaque white placeholder - because the
+// gradient is not representable as a single colour. Use
+// FPDFPageObj_GetRenderedBitmap() to obtain their pixels.
+//
+//   page_object - handle to a page object.
+//
+// Returns TRUE if the object uses a shading pattern, FALSE otherwise.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPageObj_HasShadingPattern(FPDF_PAGEOBJECT page_object);
+
 // Experimental API.
 // Gets active state for |page_object| within page.
 //
@@ -833,6 +847,33 @@ FPDF_EXPORT FPDF_BITMAP FPDF_CALLCONV
 FPDFImageObj_GetRenderedBitmap(FPDF_DOCUMENT document,
                                FPDF_PAGE page,
                                FPDF_PAGEOBJECT image_object);
+
+// SETERE extension.
+// Get a bitmap rasterization of an arbitrary |page_object| (path, text, image,
+// shading or form), taking the object's matrix, clipping path, graphic states
+// and patterns into account. Unlike FPDFImageObj_GetRenderedBitmap(), this
+// supports gradient-filled paths and shading objects, so callers can fall back
+// to raster for content the public vector API cannot represent.
+//
+// The bitmap is sized to the object's bounding box scaled by |scale| and uses a
+// transparent (PREMULTIPLIED) background. To render correctly, the caller must
+// provide the |document| associated with |page_object|. If there is a |page|
+// associated with |page_object|, the caller should provide that as well.
+// The returned bitmap will be owned by the caller, and FPDFBitmap_Destroy()
+// must be called on the returned bitmap when it is no longer needed.
+//
+//   document    - handle to a document associated with |page_object|.
+//   page        - handle to an optional page associated with |page_object|.
+//   page_object - handle to the page object to rasterize.
+//   scale       - scale factor (device pixels per PDF point). Values <= 0 are
+//                 treated as 1.
+//
+// Returns the bitmap or NULL on failure.
+FPDF_EXPORT FPDF_BITMAP FPDF_CALLCONV
+FPDFPageObj_GetRenderedBitmap(FPDF_DOCUMENT document,
+                              FPDF_PAGE page,
+                              FPDF_PAGEOBJECT page_object,
+                              float scale);
 
 // Get the decoded image data of |image_object|. The decoded data is the
 // uncompressed image data, i.e. the raw image data after having all filters
