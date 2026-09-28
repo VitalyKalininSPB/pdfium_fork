@@ -884,7 +884,11 @@ void CPDF_TextPage::ProcessTextObject(
     const CFX_Matrix& form_matrix,
     const CPDF_PageObjectHolder* pObjList,
     CPDF_PageObjectHolder::const_iterator ObjPos) {
-  if (fabs(pTextObj->GetRect().Width()) < kSizeEpsilon) {
+  // SETERE: не выбрасывать текстовый объект только из-за нулевой ширины bbox.
+  // У одиночного пробела glyph bbox пустой (ширина и высота 0), и раньше
+  // такой объект отбрасывался - пробел в тексте терялся. Пропускаем только
+  // объекты без символов вовсе.
+  if (pTextObj->CountItems() == 0) {
     return;
   }
 
@@ -1082,7 +1086,9 @@ void CPDF_TextPage::SwapTempTextBuf(size_t iCharListStartAppend,
 
 void CPDF_TextPage::ProcessTextObject(const TransformedTextObject& obj) {
   CPDF_TextObject* const pTextObj = obj.text_obj_;
-  if (fabs(pTextObj->GetRect().Width()) < kSizeEpsilon) {
+  // SETERE: см. комментарий в другой перегрузке ProcessTextObject - не
+  // выбрасываем пробельные объекты с пустым bbox.
+  if (pTextObj->CountItems() == 0) {
     return;
   }
 
