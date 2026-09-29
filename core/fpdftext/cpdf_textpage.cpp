@@ -23,6 +23,7 @@
 #include "core/fpdfapi/page/cpdf_textobject.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
+#include "core/fpdftext/cpdf_textpage_globals.h"
 #include "core/fpdftext/unicodenormalizationdata.h"
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
@@ -34,6 +35,23 @@
 #include "core/fxcrt/notreached.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/stl_util.h"
+
+namespace pdfium {
+
+namespace {
+// SETERE: по умолчанию выключено - сохраняем прежнее поведение PDFium.
+bool g_keep_space_text_objects = false;
+}  // namespace
+
+bool KeepSpaceTextObjects() {
+  return g_keep_space_text_objects;
+}
+
+void SetKeepSpaceTextObjects(bool keep) {
+  g_keep_space_text_objects = keep;
+}
+
+}  // namespace pdfium
 
 namespace {
 
@@ -884,11 +902,13 @@ void CPDF_TextPage::ProcessTextObject(
     const CFX_Matrix& form_matrix,
     const CPDF_PageObjectHolder* pObjList,
     CPDF_PageObjectHolder::const_iterator ObjPos) {
-  // SETERE: не выбрасывать текстовый объект только из-за нулевой ширины bbox.
-  // У одиночного пробела glyph bbox пустой (ширина и высота 0), и раньше
-  // такой объект отбрасывался - пробел в тексте терялся. Пропускаем только
-  // объекты без символов вовсе.
-  if (pTextObj->CountItems() == 0) {
+  // SETERE: при включённом pdfium::KeepSpaceTextObjects() (см.
+  // FPDF_SetKeepSpaceTextObjects) не отбрасываем текстовый объект только из-за
+  // нулевой ширины bbox: у одиночного пробела glyph bbox пустой, и такой
+  // объект терялся. Пустые объекты пропускаются всегда.
+  if (pTextObj->CountItems() == 0 ||
+      (!pdfium::KeepSpaceTextObjects() &&
+       fabs(pTextObj->GetRect().Width()) < kSizeEpsilon)) {
     return;
   }
 
@@ -1086,9 +1106,10 @@ void CPDF_TextPage::SwapTempTextBuf(size_t iCharListStartAppend,
 
 void CPDF_TextPage::ProcessTextObject(const TransformedTextObject& obj) {
   CPDF_TextObject* const pTextObj = obj.text_obj_;
-  // SETERE: см. комментарий в другой перегрузке ProcessTextObject - не
-  // выбрасываем пробельные объекты с пустым bbox.
-  if (pTextObj->CountItems() == 0) {
+  // SETERE: см. комментарий в другой перегрузке ProcessTextObject.
+  if (pTextObj->CountItems() == 0 ||
+      (!pdfium::KeepSpaceTextObjects() &&
+       fabs(pTextObj->GetRect().Width()) < kSizeEpsilon)) {
     return;
   }
 

@@ -359,6 +359,22 @@ FPDF_EXPORT void FPDF_CALLCONV FPDF_DestroyLibrary();
 FPDF_EXPORT void FPDF_CALLCONV FPDF_SetSandBoxPolicy(FPDF_DWORD policy,
                                                      FPDF_BOOL enable);
 
+// SETERE extension.
+// Function: FPDF_SetKeepSpaceTextObjects
+//          Управляет сохранением одиночных пробельных текстовых объектов при
+//          извлечении текста. У глифа пробела пустой bounding box (ширина 0),
+//          и обычно PDFium отбрасывает такой объект, из-за чего явный пробел
+//          теряется и соседние слова сливаются. Флаг по умолчанию выключен,
+//          то есть прежнее поведение; вызывающий код может включить его,
+//          например, для собственного экспорта, вставляющего пробелы.
+// Parameters:
+//          keep - True to keep space-only text objects, false to drop them
+//                 (default behaviour).
+// Return value:
+//          None.
+FPDF_EXPORT void FPDF_CALLCONV
+FPDF_SetKeepSpaceTextObjects(FPDF_BOOL keep);
+
 #if defined(_WIN32)
 // Experimental API.
 // Function: FPDF_SetPrintMode

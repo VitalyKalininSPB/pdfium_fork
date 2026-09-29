@@ -13,6 +13,7 @@
 
 #include "build/build_config.h"
 #include "core/fpdfapi/page/cpdf_docpagedata.h"
+#include "core/fpdftext/cpdf_textpage_globals.h"
 #include "core/fpdfapi/page/cpdf_occontext.h"
 #include "core/fpdfapi/page/cpdf_page.h"
 #include "core/fpdfapi/page/cpdf_pageimagecache.h"
@@ -267,6 +268,12 @@ FPDF_EXPORT void FPDF_CALLCONV FPDF_DestroyLibrary() {
 FPDF_EXPORT void FPDF_CALLCONV FPDF_SetSandBoxPolicy(FPDF_DWORD policy,
                                                      FPDF_BOOL enable) {
   return SetPDFSandboxPolicy(policy, enable);
+}
+
+// SETERE extension.
+FPDF_EXPORT void FPDF_CALLCONV
+FPDF_SetKeepSpaceTextObjects(FPDF_BOOL keep) {
+  pdfium::SetKeepSpaceTextObjects(!!keep);
 }
 
 #if BUILDFLAG(IS_WIN)
