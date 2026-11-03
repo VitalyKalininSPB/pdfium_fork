@@ -4,7 +4,9 @@
 
 #include "public/fpdf_annot.h"
 
+#include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <utility>
@@ -21,6 +23,7 @@
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_document.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
+#include "core/fpdfapi/parser/cpdf_null.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
@@ -378,7 +381,265 @@ std::optional<FX_COLORREF> GetWidgetFontColor(FPDF_FORMHANDLE handle,
   return widget ? widget->GetTextColor() : std::nullopt;
 }
 
+// SETERE extension. Deep-copies annotation objects from a source document
+// into a destination document. PDFium parses the source objects, so xref
+// streams, object streams and encryption are handled by the regular parser.
+class AnnotImporter {
+ public:
+  AnnotImporter(CPDF_Document* dest_doc, CPDF_Document* src_doc)
+      : dest_doc_(dest_doc), src_doc_(src_doc) {
+    BuildPageMap();
+  }
+  AnnotImporter(const AnnotImporter&) = delete;
+  AnnotImporter& operator=(const AnnotImporter&) = delete;
+
+  RetainPtr<CPDF_Dictionary> ImportAnnot(
+      RetainPtr<const CPDF_Dictionary> src_annot,
+      CPDF_Page* dest_page) {
+    RetainPtr<CPDF_Dictionary> copied =
+        CopyDictionary(src_annot.Get(), /*is_annotation=*/true, 0);
+    if (!copied) {
+      return nullptr;
+    }
+
+    // /P is dropped during the copy because it points to a source page.
+    // Point it to the destination page instead.
+    if (dest_page) {
+      RetainPtr<CPDF_Dictionary> dest_page_dict = dest_page->GetMutableDict();
+      if (dest_page_dict && dest_page_dict->GetObjNum()) {
+        copied->SetNewFor<CPDF_Reference>(
+            pdfium::annotation::kP, dest_doc_, dest_page_dict->GetObjNum());
+      }
+    }
+    return copied;
+  }
+
+ private:
+  static constexpr int kMaxDepth = 64;
+  static constexpr size_t kMaxObjects = 100000;
+
+  static bool IsSkippedAnnotKey(const ByteString& key) {
+    static constexpr const char* kSkippedKeys[] = {
+        "Parent", "P", "Popup", "IRT", "OBJR", "StructParent", "OC"};
+    for (const char* skipped_key : kSkippedKeys) {
+      if (key == skipped_key) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void BuildPageMap() {
+    const int count =
+        std::min(src_doc_->GetPageCount(), dest_doc_->GetPageCount());
+    for (int i = 0; i < count; ++i) {
+      RetainPtr<const CPDF_Dictionary> src_page =
+          src_doc_->GetPageDictionary(i);
+      RetainPtr<const CPDF_Dictionary> dest_page =
+          dest_doc_->GetPageDictionary(i);
+      if (src_page && dest_page && src_page->GetObjNum() &&
+          dest_page->GetObjNum()) {
+        page_map_[src_page->GetObjNum()] = dest_page->GetObjNum();
+      }
+    }
+  }
+
+  RetainPtr<CPDF_Object> CopyObject(RetainPtr<const CPDF_Object> obj,
+                                    int depth) {
+    if (!obj || depth > kMaxDepth) {
+      return nullptr;
+    }
+    if (obj->IsReference()) {
+      return CopyReference(obj->AsReference()->GetRefObjNum(), depth);
+    }
+    if (!obj->IsInline()) {
+      return CopyReference(obj->GetObjNum(), depth);
+    }
+
+    RetainPtr<CPDF_Object> clone = obj->Clone();
+    if (!clone) {
+      return nullptr;
+    }
+    if (clone->IsStream()) {
+      // Streams must be indirect objects.
+      const uint32_t new_obj_num = dest_doc_->AddIndirectObject(clone);
+      if (!RemapInPlace(clone, depth + 1)) {
+        return nullptr;
+      }
+      return pdfium::MakeRetain<CPDF_Reference>(dest_doc_, new_obj_num);
+    }
+    if (!RemapInPlace(clone, depth + 1)) {
+      return nullptr;
+    }
+    return clone;
+  }
+
+  RetainPtr<CPDF_Object> CopyReference(uint32_t src_obj_num, int depth) {
+    const auto page_it = page_map_.find(src_obj_num);
+    if (page_it != page_map_.end()) {
+      return pdfium::MakeRetain<CPDF_Reference>(dest_doc_, page_it->second);
+    }
+
+    const auto obj_it = object_map_.find(src_obj_num);
+    if (obj_it != object_map_.end()) {
+      return pdfium::MakeRetain<CPDF_Reference>(dest_doc_, obj_it->second);
+    }
+    if (copied_objects_ >= kMaxObjects) {
+      return nullptr;
+    }
+
+    RetainPtr<const CPDF_Object> src_obj =
+        src_doc_->GetIndirectObject(src_obj_num);
+    if (!src_obj || src_obj->IsReference()) {
+      return nullptr;
+    }
+
+    // A destination may point to a page that does not exist in the target
+    // document. Do not copy orphan page tree objects.
+    const CPDF_Dictionary* src_dict = src_obj->AsDictionary();
+    if (src_dict) {
+      const ByteString type = src_dict->GetNameFor("Type");
+      if (type == "Page" || type == "Pages") {
+        return nullptr;
+      }
+    }
+
+    RetainPtr<CPDF_Object> clone = src_obj->Clone();
+    if (!clone) {
+      return nullptr;
+    }
+
+    // Register the object before remapping its contents to break cycles.
+    const uint32_t new_obj_num = dest_doc_->AddIndirectObject(clone);
+    ++copied_objects_;
+    object_map_[src_obj_num] = new_obj_num;
+    if (!RemapInPlace(clone, depth + 1)) {
+      return nullptr;
+    }
+    return pdfium::MakeRetain<CPDF_Reference>(dest_doc_, new_obj_num);
+  }
+
+  RetainPtr<CPDF_Dictionary> CopyDictionary(const CPDF_Dictionary* dict,
+                                            bool is_annotation,
+                                            int depth) {
+    if (!dict || depth > kMaxDepth) {
+      return nullptr;
+    }
+    RetainPtr<CPDF_Dictionary> clone = ToDictionary(dict->Clone());
+    if (!clone) {
+      return nullptr;
+    }
+    RemapDictionary(clone.Get(), is_annotation, depth + 1);
+    return clone;
+  }
+
+  void RemapDictionary(CPDF_Dictionary* dict, bool is_annotation, int depth) {
+    if (!dict) {
+      return;
+    }
+    for (const ByteString& key : dict->GetKeys()) {
+      if (is_annotation && IsSkippedAnnotKey(key)) {
+        dict->RemoveFor(key.AsStringView());
+        continue;
+      }
+      RetainPtr<CPDF_Object> value =
+          CopyObject(dict->GetObjectFor(key.AsStringView()), depth + 1);
+      dict->SetFor(key, std::move(value));  // Null removes the key.
+    }
+  }
+
+  bool RemapInPlace(RetainPtr<CPDF_Object> obj, int depth) {
+    if (!obj || depth > kMaxDepth) {
+      return false;
+    }
+    if (obj->IsDictionary()) {
+      RemapDictionary(obj->AsMutableDictionary(), /*is_annotation=*/false,
+                      depth + 1);
+      return true;
+    }
+    if (obj->IsArray()) {
+      CPDF_Array* array = obj->AsMutableArray();
+      for (size_t i = 0; i < array->size(); ++i) {
+        RetainPtr<CPDF_Object> value =
+            CopyObject(array->GetObjectAt(i), depth + 1);
+        if (!value) {
+          value = pdfium::MakeRetain<CPDF_Null>();
+        }
+        array->SetAt(i, std::move(value));
+      }
+      return true;
+    }
+    if (obj->IsStream()) {
+      RemapDictionary(obj->AsMutableStream()->GetMutableDict(),
+                      /*is_annotation=*/false, depth + 1);
+      return true;
+    }
+    return true;
+  }
+
+  CPDF_Document* const dest_doc_;
+  CPDF_Document* const src_doc_;
+  std::map<uint32_t, uint32_t> page_map_;
+  std::map<uint32_t, uint32_t> object_map_;
+  size_t copied_objects_ = 0;
+};
+
 }  // namespace
+
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPage_ImportAnnots(FPDF_PAGE dest_page,
+                      FPDF_DOCUMENT src_doc,
+                      int src_page_index) {
+  CPDF_Page* cdest_page = CPDFPageFromFPDFPage(dest_page);
+  CPDF_Document* csrc_doc = CPDFDocumentFromFPDFDocument(src_doc);
+  if (!cdest_page || !csrc_doc || src_page_index < 0 ||
+      src_page_index >= csrc_doc->GetPageCount()) {
+    return false;
+  }
+
+  RetainPtr<const CPDF_Dictionary> src_page_dict =
+      csrc_doc->GetPageDictionary(src_page_index);
+  if (!src_page_dict) {
+    return false;
+  }
+
+  RetainPtr<const CPDF_Array> src_annots =
+      src_page_dict->GetArrayFor("Annots");
+  if (!src_annots) {
+    return true;
+  }
+
+  AnnotImporter importer(cdest_page->GetDocument(), csrc_doc);
+  RetainPtr<CPDF_Array> dest_annots;
+  for (size_t i = 0; i < src_annots->size(); ++i) {
+    RetainPtr<const CPDF_Object> src_annot_obj = src_annots->GetObjectAt(i);
+    if (!src_annot_obj) {
+      continue;
+    }
+    RetainPtr<const CPDF_Dictionary> src_annot =
+        ToDictionary(src_annot_obj->GetDirect());
+    if (!src_annot) {
+      continue;
+    }
+
+    const ByteString subtype =
+        src_annot->GetNameFor(pdfium::annotation::kSubtype);
+    if (subtype == "Widget" || subtype == "Popup") {
+      continue;
+    }
+
+    RetainPtr<CPDF_Dictionary> copied =
+        importer.ImportAnnot(std::move(src_annot), cdest_page);
+    if (!copied) {
+      continue;
+    }
+    if (!dest_annots) {
+      dest_annots = cdest_page->GetOrCreateAnnotsArray();
+    }
+    dest_annots->Append(std::move(copied));
+  }
+  return true;
+}
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 FPDFAnnot_IsSupportedSubtype(FPDF_ANNOTATION_SUBTYPE subtype) {

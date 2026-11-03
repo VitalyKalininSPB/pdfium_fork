@@ -181,6 +181,24 @@ FPDF_EXPORT void FPDF_CALLCONV FPDFPage_CloseAnnot(FPDF_ANNOTATION annot);
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV FPDFPage_RemoveAnnot(FPDF_PAGE page,
                                                          int index);
 
+// SETERE extension.
+// Copy all annotations from |src_page_index| of |src_doc| into |dest_page|.
+// Annotation dictionaries, appearance streams and nested resources are deep
+// copied into the destination document. Widget and popup annotations are
+// skipped, as are references that cannot be transferred (/P, /Parent, /Popup,
+// /IRT, /StructParent, /OBJR, /OC). Internal page destinations are remapped
+// to the corresponding pages of the destination document.
+//
+//   dest_page      - handle to the destination page.
+//   src_doc        - handle to the source document.
+//   src_page_index - zero-based index of the source page.
+//
+// Returns TRUE on success, FALSE on invalid arguments.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPage_ImportAnnots(FPDF_PAGE dest_page,
+                      FPDF_DOCUMENT src_doc,
+                      int src_page_index);
+
 // Experimental API.
 // Get the subtype of an annotation.
 //

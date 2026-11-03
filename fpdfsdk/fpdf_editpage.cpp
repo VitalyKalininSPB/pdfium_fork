@@ -744,6 +744,13 @@ FPDFPageObj_HasShadingPattern(FPDF_PAGEOBJECT page_object) {
   return false;
 }
 
+// SETERE extension. См. public/fpdf_edit.h.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPageObj_HasSoftMask(FPDF_PAGEOBJECT page_object) {
+  CPDF_PageObject* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
+  return pPageObj && pPageObj->general_state().GetSoftMask() != nullptr;
+}
+
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 FPDFPageObj_GetIsActive(FPDF_PAGEOBJECT page_object, FPDF_BOOL* active) {
   if (!active) {

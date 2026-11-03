@@ -298,6 +298,19 @@ FPDF_EXPORT int FPDF_CALLCONV FPDFPageObj_GetType(FPDF_PAGEOBJECT page_object);
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 FPDFPageObj_HasShadingPattern(FPDF_PAGEOBJECT page_object);
 
+// SETERE extension.
+// Returns TRUE if |page_object| is painted under a soft mask (an ExtGState
+// /SMask set before the object was drawn). For a Form XObject this means the
+// form's content is composited through the mask; rendering the form with
+// FPDFPageObj_GetRenderedBitmap() honours the mask, whereas extracting its
+// nested images directly does not.
+//
+//   page_object - handle to a page object.
+//
+// Returns TRUE if the object has a soft mask, FALSE otherwise.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+FPDFPageObj_HasSoftMask(FPDF_PAGEOBJECT page_object);
+
 // Experimental API.
 // Gets active state for |page_object| within page.
 //
